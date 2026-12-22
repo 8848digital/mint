@@ -1,0 +1,61 @@
+name: Security checks
+
+on:
+  pull_request:
+  push:
+    branches: [develop, pre-dev, version-16]
+
+permissions:
+  contents: read
+
+jobs:
+  semgrep:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Run Semgrep with Frappe rules
+        run: |
+          pip install semgrep
+          git clone --depth 1 https://github.com/frappe/semgrep-rules.git frappe-semgrep-rules
+          semgrep scan --error --config ./frappe-semgrep-rules/rules --config r/python.lang.correctness mint
+
+  pip-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Audit Python dependencies
+        run: |
+          pip install pip-audit
+          pip-audit -r <(python -c "import tomllib; print('\n'.join(d for d in tomllib.load(open('pyproject.toml','rb'))['project']['dependencies']))")
+
+  yarn-audit:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Audit frontend dependencies
+        # Report only for now: zod (needs v4), parse5 (pinned by rehype-raw) and
+        # ws (pinned by socket.io-client) need major upgrades. Make this blocking after that.
+        continue-on-error: true
+        run: yarn audit --groups dependencies --level high
+
+  gitleaks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      # The CLI image needs no license key, unlike gitleaks-action on org repos.
+      - name: Scan git history for secrets
+        run: docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:latest git /repo --redact --verbose

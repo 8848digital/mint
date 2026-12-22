@@ -18,32 +18,37 @@
   {
    "fieldname": "google_document_ai_section",
    "fieldtype": "Section Break",
-   "label": "Google Document AI"
+   "label": "Google Document AI",
+   "permlevel": 1
   },
   {
    "default": "us",
    "fieldname": "google_processor_location",
    "fieldtype": "Select",
    "label": "Google Processor Location",
-   "options": "us\neu"
+   "options": "us\neu",
+   "permlevel": 1
   },
   {
    "fieldname": "google_project_id",
    "fieldtype": "Data",
    "label": "Google Project ID",
-   "length": 300
+   "length": 300,
+   "permlevel": 1
   },
   {
    "fieldname": "google_service_account_json_key",
    "fieldtype": "Password",
    "label": "Google Service Account JSON Key",
-   "length": 800
+   "length": 800,
+   "permlevel": 1
   },
   {
    "fieldname": "bank_statement_gdoc_processor",
    "fieldtype": "Data",
    "label": "Google Document Processor - Bank Statement",
-   "length": 400
+   "length": 400,
+   "permlevel": 1
   },
   {
    "default": "0",
@@ -72,7 +77,7 @@
  "index_web_pages_for_search": 1,
  "issingle": 1,
  "links": [],
- "modified": "2026-01-20 14:13:14.110561",
+ "modified": "2026-12-22 12:53:42.855778",
  "modified_by": "Administrator",
  "module": "Mint",
  "name": "Mint Settings",
@@ -89,23 +94,19 @@
    "write": 1
   },
   {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "print": 1,
+   "permlevel": 1,
    "read": 1,
-   "role": "Accounts User",
-   "share": 1,
+   "role": "System Manager",
    "write": 1
   },
   {
-   "create": 1,
-   "delete": 1,
-   "email": 1,
-   "print": 1,
    "read": 1,
    "role": "Accounts Manager",
-   "share": 1,
+   "write": 1
+  },
+  {
+   "read": 1,
+   "role": "Accounts User",
    "write": 1
   }
  ],

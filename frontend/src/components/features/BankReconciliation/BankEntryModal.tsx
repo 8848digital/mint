@@ -1,4 +1,5 @@
 import { useAtom, useAtomValue, useSetAtom } from "jotai"
+import { evaluateFormula } from "@/lib/formula"
 import { bankRecRecordJournalEntryModalAtom, bankRecSelectedTransactionAtom, bankRecUnreconcileModalAtom, selectedBankAccountAtom } from "./bankRecAtoms"
 import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogHeader, DialogFooter, DialogClose } from "@/components/ui/dialog"
 import _ from "@/lib/translate"
@@ -234,23 +235,17 @@ const BankEntryForm = ({ selectedTransaction }: { selectedTransaction: Unreconci
 
                         /**
                          * The debit and credit amounts can also be expressions - like "transaction_amount * 0.5"
-                         * So we need to compute the value of the expression
-                         * We can use the eval function to do this. But we need to expose certain variables to the expression.
-                         * One of them is transaction_amount which is the unallocated amount of the selected transaction
+                         * They are computed with a safe arithmetic parser (never eval).
+                         * transaction_amount is the unallocated amount of the selected transaction
                          * @param expression - The expression to compute
                          * @returns The computed value
                          */
                         const computeExpression = (expression: string) => {
 
-                            const script = `
-                                const transaction_amount = ${selectedTransaction.unallocated_amount ?? 0}
-                                ${expression};
-                            `
-
                             let value = 0;
 
                             try {
-                                value = eval(script);
+                                value = evaluateFormula(expression, selectedTransaction.unallocated_amount ?? 0);
                             } catch (error: unknown) {
                                 console.error(error);
                                 value = 0;

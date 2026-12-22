@@ -5,12 +5,16 @@ from google.api_core.client_options import ClientOptions
 from google.cloud import documentai, documentai_v1
 from google.oauth2 import service_account
 
+from frappe.rate_limiter import rate_limit
+
+from mint.security import check_google_settings_access, get_readable_file
+
 @frappe.whitelist(methods=["GET"])
 def get_list_of_processors(processor_type: str = "BANK_STATEMENT"):
 	"""
 	Get the list of document processors available for the Google Cloud project.
 	"""
-	frappe.has_permission("Mint Settings", ptype="read", throw=True)
+	check_google_settings_access()
 
 	settings = frappe.get_single("Mint Settings")
 	if not settings.google_project_id:
@@ -63,6 +67,7 @@ PROCESSOR_TYPES_CONFIG = {
 }
 
 @frappe.whitelist(methods=["POST"])
+@rate_limit(limit=5, seconds=60 * 60)
 def create_document_processor(processor_type_key: str = "BANK_STATEMENT"):
 	"""
 	Create a processor of the specified type.
@@ -70,8 +75,10 @@ def create_document_processor(processor_type_key: str = "BANK_STATEMENT"):
 	Returns:
 	        dict: A dictionary containing the processor details.
 	"""
+	check_google_settings_access()
+
 	if processor_type_key not in PROCESSOR_TYPES_CONFIG:
-		frappe.throw(f"Invalid processor type: {processor_type_key}")
+		frappe.throw(_("Invalid processor type."))
 
 	settings = frappe.get_single("Mint Settings")
 	if not settings.google_project_id:
@@ -111,9 +118,9 @@ def create_document_processor(processor_type_key: str = "BANK_STATEMENT"):
 			"processor_type_key": processor_type_key,
 			"state": processor.state,
 		}
-	except Exception as e:
-		frappe.log_error(f"Error creating document processor {str(e)}")
-		frappe.throw(_("Failed to create document processor"))
+	except Exception:
+		frappe.log_error(title="Mint: error creating document processor")
+		frappe.throw(_("Failed to create document processor. See the Error Log for details."))
 
 
 def run_bank_statement_processor(file_path: str):
@@ -131,7 +138,7 @@ def run_bank_statement_processor(file_path: str):
 	if not settings.bank_statement_gdoc_processor:
 		frappe.throw(_("Bank Statement Processor is not set in Mint Settings"))
 
-	file_doc = frappe.get_doc("File", {"file_url": file_path})
+	file_doc = get_readable_file(file_path)
 
 	content = file_doc.get_content()
 
@@ -176,7 +183,7 @@ def run_bank_statement_processor(file_path: str):
 	# Extract & return polished transaction list
 	# ------------------------------------------------------------------
 	transactions = extract_transactions_from_document(document)
-	print(transactions)   # ← keep for debugging or remove in production
+	frappe.logger("mint").debug(f"Document AI returned {len(transactions)} transactions")
 	return transactions
 
 

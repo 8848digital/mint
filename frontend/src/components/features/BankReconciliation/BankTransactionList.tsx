@@ -1,4 +1,5 @@
 import { useAtomValue, useSetAtom } from "jotai"
+import { translateNodes } from "@/lib/translateNodes"
 import { MissingFiltersBanner } from "./MissingFiltersBanner"
 import { bankRecDateAtom, bankRecUnreconcileModalAtom, selectedBankAccountAtom } from "./bankRecAtoms"
 import { Paragraph } from "@/components/ui/typography"
@@ -120,9 +121,9 @@ const BankTransactionListView = () => {
 
         <div className="flex gap-2 justify-between items-center">
             <Paragraph className="text-sm">
-                <span dangerouslySetInnerHTML={{
-                    __html: _("Below is a list of all bank transactions imported in the system for the bank account {0} between {1} and {2}.", [`<strong>${bankAccount?.account_name}</strong>`, `<strong>${formattedFromDate}</strong>`, `<strong>${formattedToDate}</strong>`])
-                }} />
+                <span>
+                    {translateNodes("Below is a list of all bank transactions imported in the system for the bank account {0} between {1} and {2}.", [<strong>{bankAccount?.account_name}</strong>, <strong>{formattedFromDate}</strong>, <strong>{formattedToDate}</strong>])}
+                </span>
             </Paragraph>
 
             <Button size='sm' variant='outline' asChild>

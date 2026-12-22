@@ -1,6 +1,8 @@
 import frappe
 import datetime
 
+from mint.security import check_bank_account_access
+
 @frappe.whitelist(methods=["GET"])
 @frappe.read_only()
 def get_list(company: str, show_disabled: bool = False):
@@ -29,6 +31,7 @@ def get_closing_balance_as_per_statement(bank_account: str, date: str):
     """
         Get the closing balance as per statement for a bank account and date
     """
+    check_bank_account_access(bank_account)
     latest_balance = frappe.get_list("Mint Bank Statement Balance", filters={
         "bank_account": bank_account,
         "date": ["<=", date]
@@ -44,11 +47,12 @@ def get_closing_balance_as_per_statement(bank_account: str, date: str):
         "date": None
     }
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def set_closing_balance_as_per_statement(bank_account: str, date: str | datetime.date, balance: float):
     """
     Set the closing balance as per statement for a bank account and date
     """
+    check_bank_account_access(bank_account)
 
     existing = frappe.db.exists("Mint Bank Statement Balance", {
         "bank_account": bank_account,
