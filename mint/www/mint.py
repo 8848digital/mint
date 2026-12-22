@@ -1,14 +1,20 @@
 import frappe
 import json
 import frappe.sessions
-import re
 
 from frappe import _
 
 no_cache = 1
 
-SCRIPT_TAG_PATTERN = re.compile(r"\<script[^<]*\</script\>")
-CLOSING_SCRIPT_TAG_PATTERN = re.compile(r"</script\>")
+# Characters that could end the inline <script> block or confuse the HTML parser.
+# They are written as JSON unicode escapes, which JSON.parse turns back into the same text.
+HTML_UNSAFE_JSON_CHARS = {
+    "<": "\\u003c",
+    ">": "\\u003e",
+    "&": "\\u0026",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029",
+}
 
 def get_context(context):
     csrf_token = frappe.sessions.get_csrf_token()
@@ -21,7 +27,7 @@ def get_context(context):
 
     return context
 
-@frappe.whitelist(methods=['POST'], allow_guest=True)
+@frappe.whitelist(methods=['GET'])
 def get_context_for_dev():
 	if not frappe.conf.developer_mode:
 		frappe.throw(_('This method is only meant for developer mode'))
@@ -34,9 +40,8 @@ def get_boot():
         raise frappe.SessionBootFailed from e
     
     boot_json = frappe.as_json(boot, indent=None, separators=(",", ":"))
-    boot_json = SCRIPT_TAG_PATTERN.sub("", boot_json)
-
-    boot_json = CLOSING_SCRIPT_TAG_PATTERN.sub("", boot_json)
+    for char, escaped in HTML_UNSAFE_JSON_CHARS.items():
+        boot_json = boot_json.replace(char, escaped)
     boot_json = json.dumps(boot_json)
 
     return boot_json

@@ -2,9 +2,13 @@
 # For license information, please see license.txt
 
 import frappe
-import re
+import regex
 from frappe import _
 from frappe.model.document import Document
+
+from mint.formula import FormulaError, validate_formula
+
+MAX_REGEX_LENGTH = 200
 
 
 class MintBankTransactionRule(Document):
@@ -79,17 +83,68 @@ class MintBankTransactionRule(Document):
 						if account.debit or account.credit:
 							frappe.throw(_("The last account row must not have any debit or credit amounts set."))
 		
-		# Validate regex
+		self.validate_regex_rules()
+		self.validate_party()
+		self.validate_accounts()
+
+	def validate_regex_rules(self):
+		"""
+		Regex patterns must compile and stay short, because they run against every transaction.
+		"""
 		for rule in self.description_rules:
-			if rule.check == "Regex":
+			if rule.check != "Regex":
+				continue
+			if len(rule.value or "") > MAX_REGEX_LENGTH:
+				frappe.throw(_("Row {0}: the regex pattern can have at most {1} characters.").format(rule.idx, MAX_REGEX_LENGTH))
+			try:
+				regex.compile(rule.value or "")
+			except regex.error:
+				frappe.throw(_("Row {0}: invalid regex pattern.").format(rule.idx))
+
+	def validate_party(self):
+		"""
+		The party type must be a Party Type, and the party must exist.
+		"""
+		if not self.party_type:
+			return
+		if not frappe.db.exists("Party Type", self.party_type):
+			frappe.throw(_("{0} is not a valid party type.").format(self.party_type))
+		if self.party and not frappe.db.exists(self.party_type, self.party):
+			frappe.throw(_("{0} {1} does not exist.").format(self.party_type, self.party))
+
+	def validate_accounts(self):
+		"""
+		Every account used by the rule must belong to the rule's company, and every
+		amount in the accounts table must be a number or a valid formula.
+		"""
+		if self.account:
+			self.validate_account_company(self.account)
+
+		for row in self.accounts:
+			if row.account:
+				self.validate_account_company(row.account, row.idx)
+			for fieldname in ("debit", "credit"):
+				value = (row.get(fieldname) or "").strip()
+				if not value:
+					continue
 				try:
-					re.compile(rule.value)
-				except re.error:
-					frappe.throw(_("Invalid regex pattern."))
-		
-		account_company = frappe.db.get_value("Account", self.account, "company")
-		if account_company != self.company:
-			frappe.throw(_("Account company does not match with the rule company."))
+					validate_formula(value)
+				except FormulaError as e:
+					frappe.throw(
+						_("Row {0}: the {1} formula is not valid ({2}). Use numbers, transaction_amount, + - * / and brackets.").format(
+							row.idx, fieldname, str(e)
+						)
+					)
+
+	def validate_account_company(self, account: str, row_idx: int | None = None):
+		"""
+		Throw if the account belongs to a different company than the rule.
+		"""
+		if frappe.db.get_value("Account", account, "company") == self.company:
+			return
+		if row_idx:
+			frappe.throw(_("Row {0}: account {1} does not belong to company {2}.").format(row_idx, account, self.company))
+		frappe.throw(_("Account company does not match with the rule company."))
 	
 	def on_trash(self):
 		"""
@@ -97,8 +152,9 @@ class MintBankTransactionRule(Document):
 		"""
 		try:
 			frappe.db.set_value("Bank Transaction", {"matched_rule": self.name}, "matched_rule", None)
-		except Exception as e:
-			pass
+		except Exception:
+			frappe.log_error(title=f"Mint: could not clear matched rule {self.name}")
+			raise
 	
 	def after_delete(self):
 		"""

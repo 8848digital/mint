@@ -1,7 +1,7 @@
 import { BankAccount } from "@/types/Accounts/BankAccount";
 import { getDatesForTimePeriod } from "@/lib/date";
 import { atom } from "jotai";
-import { atomFamily, atomWithStorage, createJSONStorage } from "jotai/utils";
+import { atomFamily, atomWithStorage } from "jotai/utils";
 import { UnreconciledTransaction } from "./utils";
 import { BankTransaction } from "@/types/Accounts/BankTransaction";
 import { PaymentEntry } from "@/types/Accounts/PaymentEntry";
@@ -72,8 +72,6 @@ export interface ActionLogItem {
     },
 }
 
-const actionLogStorage = createJSONStorage<ActionLog[]>(() => sessionStorage)
-
-export const bankRecActionLog = atomWithStorage<ActionLog[]>('mint-bank-rec-action-log', [], actionLogStorage, {
-    getOnInit: true,
-})
+// Kept in memory only: the log holds full vouchers (parties, amounts), which must not
+// stay in browser storage. It is cleared when the page reloads.
+export const bankRecActionLog = atom<ActionLog[]>([])

@@ -11,6 +11,10 @@ from frappe.utils import getdate
 from datetime import datetime
 
 from mint.apis.bank_account import set_closing_balance_as_per_statement
+from mint.security import MAX_STATEMENT_ROWS, check_bank_account_access, get_readable_file
+
+# Most existing transactions returned by the duplicate check.
+MAX_CONFLICTS = 500
 
 @frappe.whitelist(methods=["GET"])
 def get_statement_details(file_url: str, bank_account: str):
@@ -23,6 +27,7 @@ def get_statement_details(file_url: str, bank_account: str):
     3. Row indices of all rows after the header row that are relevant - hence look like transactions
     4. Opening and Closing dates of the statement and balance
     """
+    check_bank_account_access(bank_account)
 
     data = get_data(file_url)
 
@@ -82,10 +87,14 @@ def get_statement_details(file_url: str, bank_account: str):
     }
 
 @frappe.whitelist(methods=["POST"])
-def import_statement(file_url: str, bank_account: str):
+def import_statement(file_url: str, bank_account: str, allow_overlap: bool = False):
     """
     Given a file path and bank account, try to import the statement
+
+    If the statement overlaps existing transactions, the import is rejected
+    unless the user confirmed it in the UI (allow_overlap).
     """
+    check_bank_account_access(bank_account)
 
     if not frappe.has_permission("Bank Transaction", "write"):
         frappe.throw(_("You do not have permission to import bank transactions"), title="Permission Denied")
@@ -109,6 +118,14 @@ def import_statement(file_url: str, bank_account: str):
     # Create the bank transactions, submit them and then store the closing balance if any
 
     data = get_statement_details(file_url, bank_account)
+
+    if data.get("conflicting_transactions") and not frappe.utils.sbool(allow_overlap):
+        frappe.throw(
+            _("This statement overlaps {0} existing transactions. Review them and confirm the import.").format(
+                len(data.get("conflicting_transactions"))
+            ),
+            title=_("Possible Duplicate Transactions"),
+        )
 
     progress = 0
 
@@ -151,8 +168,8 @@ def import_statement(file_url: str, bank_account: str):
     if data.get("closing_balance") and data.get("closing_balance") > 0 and data.get("statement_end_date"):
         set_closing_balance_as_per_statement(bank_account, frappe.utils.getdate(data.get("statement_end_date")), data.get("closing_balance"))
     
-    from mint.apis.rules import run_rule_evaluation
-    run_rule_evaluation()
+    from mint.apis.rules import enqueue_rule_evaluation
+    enqueue_rule_evaluation()
 
     return {
         "success": True,
@@ -163,7 +180,7 @@ def import_statement(file_url: str, bank_account: str):
 
 def get_data(file_path: str):
 
-    file_doc = frappe.get_doc("File", {"file_url": file_path})
+    file_doc = get_readable_file(file_path)
 
     parts = file_doc.get_extension()
     extension = parts[1]
@@ -178,7 +195,13 @@ def get_data(file_path: str):
         data = read_xlsx_file_from_attached_file(fcontent=content)
     elif extension.lower() == ".xls":
         data = read_xls_file_from_attached_file(content)
-    
+
+    if len(data) > MAX_STATEMENT_ROWS:
+        frappe.throw(
+            _("The file has too many rows. The maximum is {0}.").format(MAX_STATEMENT_ROWS),
+            title=_("File Too Large"),
+        )
+
     return data
 
 def get_header_row_index(data: list[list[str]]):
@@ -287,6 +310,10 @@ def get_transaction_rows(data: list[list[str]], header_index: int, column_mappin
     column_map_keys = column_mapping.keys()
 
     for row_index, row in enumerate(valid_rows):
+
+        # Pad short rows so that a missing cell reads as empty
+        if len(row) <= max(column_mapping.values(), default=-1):
+            row = list(row) + [None] * (max(column_mapping.values()) + 1 - len(row))
 
         date = row[column_mapping["Date"]] if "Date" in column_map_keys else None
         amount = row[column_mapping["Amount"]] if "Amount" in column_map_keys else None
@@ -473,12 +500,12 @@ def check_for_conflicts(bank_account: str, start_date: str, end_date: str):
     Given a bank account, start date and end date, check if there are any conflicts with existing bank transactions
     """
 
-    conflicts = frappe.get_all("Bank Transaction", filters={
+    conflicts = frappe.get_list("Bank Transaction", filters={
         "bank_account": bank_account,
         "date": ["between", [start_date, end_date]],
         "docstatus": 1,
     }, fields=["name", "date", "withdrawal", "deposit", "description", "reference_number", "currency"],
-    order_by="date")
+    order_by="date", limit=MAX_CONFLICTS)
 
     return conflicts
 

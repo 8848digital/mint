@@ -7,7 +7,8 @@ import './lib/namespace'
 
 if (import.meta.env.DEV) {
   fetch('/api/method/mint.www.mint.get_context_for_dev', {
-    method: 'POST',
+    method: 'GET',
+    credentials: 'include',
   })
     .then(response => response.json())
     .then((values) => {

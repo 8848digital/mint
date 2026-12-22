@@ -1,4 +1,5 @@
 import { Button } from "@/components/ui/button"
+import { evaluateFormula } from "@/lib/formula"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Dialog, DialogTitle, DialogContent, DialogHeader, DialogDescription } from "@/components/ui/dialog"
 import { FormField, FormItem, FormLabel, FormControl } from "@/components/ui/form"
@@ -446,7 +447,7 @@ const AmountFormulaRenderer = ({ value }: { value?: string }) => {
         let calculatedValue = "";
 
         try {
-            calculatedValue = eval(`const transaction_amount = 200; ${value}`);
+            calculatedValue = String(evaluateFormula(value ?? "", 200));
         } catch (error: unknown) {
             console.error(error);
             calculatedValue = "Error";
