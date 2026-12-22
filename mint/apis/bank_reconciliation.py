@@ -7,25 +7,57 @@ from erpnext.accounts.party import get_party_account
 from erpnext import get_default_cost_center
 from frappe.query_builder.functions import Sum
 from frappe.query_builder.custom import ConstantColumn
+from frappe.utils import flt, sbool
 
-@frappe.whitelist()
+from mint.security import (
+    CLEARANCE_DOCTYPES,
+    allowed_dimension_fields,
+    check_bank_account_access,
+    check_bulk_size,
+    check_doc_permission,
+    get_bank_transaction,
+    pick_dimensions,
+)
+
+# Journal Entry voucher types Mint may create.
+BANK_ENTRY_VOUCHER_TYPES = ("Bank Entry", "Credit Card Entry", "Cash Entry", "Contra Entry", "Journal Entry")
+
+# Journal Entry Account fields a client may set (accounting dimensions are added at run time).
+JOURNAL_ENTRY_ROW_FIELDS = ("account", "bank_account", "debit", "credit", "party_type", "party", "cost_center", "project", "user_remark")
+
+# Fields a client must never set when creating a document.
+SYSTEM_FIELDS = ("name", "owner", "creation", "modified", "modified_by", "docstatus", "amended_from", "idx", "parent", "parenttype", "parentfield", "__islocal", "__unsaved")
+
+@frappe.whitelist(methods=["POST"])
 def clear_clearing_date(voucher_type: str, voucher_name: str):
     """
         Clear the clearing date of a voucher
     """
+    if voucher_type not in CLEARANCE_DOCTYPES:
+        frappe.throw(_("Clearance date cannot be changed on {0}.").format(voucher_type))
+
+    # Same rule as update_clearance_date: Bank Clearance write plus read access to the voucher.
+    # Both checks raise, so a denied request is reported, not silently ignored.
+    frappe.has_permission("Bank Clearance", ptype="write", throw=True)
+    payment_entry = check_doc_permission(voucher_type, voucher_name, "read")
+
     # using db_set to trigger notification
-    payment_entry = frappe.get_doc(voucher_type, voucher_name)
-
-    if payment_entry.has_permission("write"):
-        payment_entry.db_set("clearance_date", None)
+    payment_entry.db_set("clearance_date", None)
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def reconcile_vouchers(bank_transaction_name: str | int, vouchers: str, is_new_voucher: bool = False):
-	 
+    """
+        Match vouchers to a bank transaction. The user needs write access to the
+        transaction and read access to every voucher.
+    """
     # updated clear date of all the vouchers based on the bank transaction
-    vouchers = json.loads(vouchers)
-    transaction = frappe.get_doc("Bank Transaction", bank_transaction_name)
+    vouchers = json.loads(vouchers) if isinstance(vouchers, str) else vouchers
+    transaction = get_bank_transaction(bank_transaction_name, "write")
+    is_new_voucher = sbool(is_new_voucher)
+
+    for voucher in vouchers:
+        frappe.has_permission(voucher["payment_doctype"], "read", doc=voucher["payment_name"], throw=True)
     
     # Add the vouchers with zero allocation. Save() will perform the allocations and clearance
     # We are overriding the default behavior of the method to set the reconciliation type
@@ -127,6 +159,8 @@ def auto_reconcile_complete_matches(bank_account: str = None, from_date: str = N
         number of distinct bank accounts involved rather than the number of
         unreconciled transactions.
     """
+    frappe.has_permission("Bank Transaction", "write", throw=True)
+
     filters = {
         "docstatus": 1,
         "status": "Unreconciled",
@@ -134,6 +168,7 @@ def auto_reconcile_complete_matches(bank_account: str = None, from_date: str = N
     }
 
     if bank_account:
+        check_bank_account_access(bank_account)
         filters["bank_account"] = bank_account
 
     if from_date and to_date:
@@ -143,7 +178,7 @@ def auto_reconcile_complete_matches(bank_account: str = None, from_date: str = N
     elif to_date:
         filters["date"] = ["<=", to_date]
 
-    transactions = frappe.get_all(
+    transactions = frappe.get_list(
         "Bank Transaction",
         filters=filters,
         fields=["name", "reference_number", "description", "unallocated_amount", "date", "bank_account", "withdrawal", "deposit"],
@@ -232,7 +267,7 @@ def auto_reconcile_complete_matches(bank_account: str = None, from_date: str = N
     }
 
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def unreconcile_transaction(transaction_name: str | int):
     """
         Unreconcile an entire bank transaction - so this does not handle individual entries
@@ -240,7 +275,7 @@ def unreconcile_transaction(transaction_name: str | int):
         If the individual entries in the bank transaction are matched, just remove the payment entries
         Else, cancel the individual entries
     """
-    transaction = frappe.get_doc("Bank Transaction", transaction_name)
+    transaction = get_bank_transaction(transaction_name, "write")
 
     vouchers_to_cancel = []
 
@@ -256,13 +291,13 @@ def unreconcile_transaction(transaction_name: str | int):
     for voucher in vouchers_to_cancel:
         frappe.get_doc(voucher["doctype"], voucher["name"]).cancel()
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def undo_reconciliation_action(bank_transaction_id: str | int, voucher_type: str, voucher_id: str | int):
     """
      API to remove a single reconciliation action - for example only undoing one voucher instead of undoing the entire transaction
     """
 
-    bank_transaction = frappe.get_doc("Bank Transaction", bank_transaction_id)
+    bank_transaction = get_bank_transaction(bank_transaction_id, "write")
 
     # Find the voucher in the bank transaction and depending on the action, either remove it or cancel the voucher
     for entry in bank_transaction.payment_entries:
@@ -284,9 +319,11 @@ def create_bulk_internal_transfer(bank_transaction_names: list[str|int],
     """
         Create an internal transfer for multiple bank transactions
     """
+    check_bulk_size(bank_transaction_names)
     output = []
 
     for bank_transaction_name in bank_transaction_names:
+        get_bank_transaction(bank_transaction_name, "write")
 
         bank_transaction = frappe.db.get_value("Bank Transaction", bank_transaction_name, ["name", "withdrawal", "bank_account", "date", "reference_number", "description"], as_dict=True)
 
@@ -314,7 +351,7 @@ def create_bulk_internal_transfer(bank_transaction_names: list[str|int],
     
     return output
 
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def create_internal_transfer(bank_transaction_name: str|int, 
                              posting_date: str | datetime.date, 
                              reference_date: str | datetime.date, 
@@ -329,7 +366,9 @@ def create_internal_transfer(bank_transaction_name: str|int,
     Create an internal transfer payment entry
     """
 
-    bank_transaction = frappe.get_doc("Bank Transaction", bank_transaction_name)
+    bank_transaction = get_bank_transaction(bank_transaction_name, "write")
+    if mirror_transaction_name:
+        get_bank_transaction(mirror_transaction_name, "write")
 
     bank_account = frappe.get_cached_value("Bank Account", bank_transaction.bank_account, "account")
     company = frappe.get_cached_value("Account", bank_account, "company")
@@ -353,8 +392,8 @@ def create_internal_transfer(bank_transaction_name: str|int,
     if custom_remarks:
         pe.remarks = remarks
     
-    if dimensions:
-        pe.update(dimensions)
+    # Only accounting dimensions may be set from the client
+    pe.update(pick_dimensions(dimensions))
 
     if is_withdrawal:
          pe.paid_to = paid_to
@@ -394,9 +433,11 @@ def create_bulk_bank_entry_and_reconcile(bank_transactions: list[str|int],
      Create bank entries for all transactions and reconcile them
     """
 
+    check_bulk_size(bank_transactions)
     output = []
 
     for bank_transaction in bank_transactions:
+        get_bank_transaction(bank_transaction, "write")
         transactions_details = frappe.db.get_value("Bank Transaction", bank_transaction, ["name", "deposit", "withdrawal", "bank_account", "currency", "unallocated_amount", "date", "reference_number", "description"], as_dict=True)
 
         is_credit_card = frappe.get_cached_value("Bank Account", transactions_details.bank_account, "is_credit_card")
@@ -467,6 +508,11 @@ def create_bank_entry_and_reconcile(bank_transaction_name: str | int,
     """
         Create a bank entry and reconcile it with the bank transaction
     """
+    if voucher_type not in BANK_ENTRY_VOUCHER_TYPES:
+        frappe.throw(_("Voucher type {0} is not allowed.").format(voucher_type))
+
+    get_bank_transaction(bank_transaction_name, "write")
+
     # Create a new journal entry based on the bank transaction
     bank_transaction = frappe.db.get_values(
         "Bank Transaction",
@@ -490,9 +536,9 @@ def create_bank_entry_and_reconcile(bank_transaction_name: str | int,
         "user_remark": user_remark,
     })
     
-    if not dimensions:
-        dimensions = {}
-    
+    entries = clean_journal_entry_rows(entries)
+    validate_bank_entry_amount(entries, bank_account, bank_transaction)
+
     for entry in entries:
         # Check if this account is a Income or Expense Account
         # If it is, and no cost center is added, select the company default cost center
@@ -547,10 +593,13 @@ def create_bulk_payment_entry_and_reconcile(bank_transaction_names: list[str | i
         Create a payment entry and reconcile it with the bank transaction
     """
 
+    check_bulk_size(bank_transaction_names)
+    check_party_type(party_type)
     output = []
 
     for bank_transaction_name in bank_transaction_names:
-        bank_transaction = frappe.db.get_value("Bank Transaction", bank_transaction_name, ["name", "deposit", "withdrawal", "bank_account", "currency", "unallocated_amount", "date", "reference_number", "description"], as_dict=True)
+        get_bank_transaction(bank_transaction_name, "write")
+        bank_transaction = frappe.db.get_value("Bank Transaction", bank_transaction_name, ["name", "company", "deposit", "withdrawal", "bank_account", "currency", "unallocated_amount", "date", "reference_number", "description"], as_dict=True)
 
         transaction_account = frappe.get_cached_value("Bank Account", bank_transaction.bank_account, "account")
 
@@ -607,11 +656,19 @@ def create_payment_entry_and_reconcile(bank_transaction_name: str | int,
     """
         Create a payment entry and reconcile it with the bank transaction
     """
+    bank_transaction = get_bank_transaction(bank_transaction_name, "write")
+
+    if isinstance(payment_entry_doc, str):
+        payment_entry_doc = frappe.parse_json(payment_entry_doc)
+
     payment_entry = frappe.get_doc({
-        **payment_entry_doc,
+        **strip_system_fields(payment_entry_doc),
         "doctype": "Payment Entry",
     })
+    enforce_payment_entry_invariants(payment_entry, bank_transaction)
     payment_entry.insert()
+    # Amounts are computed during insert, so check them afterwards (the request rolls back on error)
+    check_payment_entry_amount(payment_entry, bank_transaction)
     payment_entry.submit()
     transaction = reconcile_vouchers(bank_transaction_name, json.dumps([{
         "payment_doctype": "Payment Entry",
@@ -630,6 +687,7 @@ def get_account_defaults(account: str):
     """
         Get the default cost center and write off account for an account
     """
+    frappe.has_permission("Account", "read", doc=account, throw=True)
     company, report_type = frappe.db.get_value("Account", account, ["company", "report_type"])
 
     return get_default_cost_center(company) if report_type == "Profit and Loss" else  ""
@@ -638,8 +696,13 @@ def get_account_defaults(account: str):
 @frappe.whitelist(methods=["GET"])
 def get_party_details(company: str, party_type: str, party: str | int):
 
+    check_party_type(party_type)
+    frappe.has_permission("Company", "read", doc=company, throw=True)
+
     if not frappe.db.exists(party_type, party):
-        frappe.throw(_("{0} {1} does not exist").format(party_type, party))
+        frappe.throw(_("The selected party does not exist."))
+
+    frappe.has_permission(party_type, "read", doc=party, throw=True)
 
     party_account = get_party_account(party_type, party, company)
     _party_name = "title" if party_type == "Shareholder" else party_type.lower() + "_name"
@@ -659,6 +722,7 @@ def search_for_transfer_transaction(transaction_id: str | int):
 
     If the mirror transaction is found, we return the bank account and account details.
     """
+    get_bank_transaction(transaction_id, "read")
     company, withdrawal, deposit, date, bank_account = frappe.db.get_value("Bank Transaction", transaction_id, ["company", "withdrawal", "deposit", "date", "bank_account"])
 
     
@@ -694,3 +758,94 @@ def search_for_transfer_transaction(transaction_id: str | int):
 
     return None
 
+
+def check_party_type(party_type: str):
+    """
+    Throw unless party_type is a Party Type (Customer, Supplier, Employee, ...).
+    """
+    if not party_type or not frappe.db.exists("Party Type", party_type):
+        frappe.throw(_("{0} is not a valid party type.").format(party_type))
+
+
+def strip_system_fields(doc: dict) -> dict:
+    """
+    Remove fields that only the server may set, also from child table rows.
+    """
+    clean = {key: value for key, value in doc.items() if key not in SYSTEM_FIELDS}
+    for key, value in clean.items():
+        if isinstance(value, list):
+            clean[key] = [strip_system_fields(row) if isinstance(row, dict) else row for row in value]
+    return clean
+
+
+def enforce_payment_entry_invariants(payment_entry, bank_transaction):
+    """
+    A Payment Entry made from a bank transaction must use the transaction's
+    company, bank account and direction, and cannot be larger than the
+    transaction's unallocated amount.
+    """
+    gl_account = frappe.get_cached_value("Bank Account", bank_transaction.bank_account, "account")
+    is_withdrawal = flt(bank_transaction.withdrawal) > 0
+
+    payment_entry.company = bank_transaction.company
+    payment_entry.bank_account = bank_transaction.bank_account
+    payment_entry.payment_type = "Pay" if is_withdrawal else "Receive"
+
+    check_party_type(payment_entry.party_type)
+
+    bank_side_account = payment_entry.paid_from if is_withdrawal else payment_entry.paid_to
+    if bank_side_account != gl_account:
+        frappe.throw(_("The payment must use the bank account {0}.").format(gl_account))
+
+
+def check_payment_entry_amount(payment_entry, bank_transaction):
+    """
+    The amount paid from or received into the bank cannot be larger than the
+    transaction's unallocated amount.
+    """
+    if payment_entry.payment_type == "Pay":
+        check_amount_within_transaction(payment_entry.paid_amount, bank_transaction)
+    else:
+        check_amount_within_transaction(payment_entry.received_amount, bank_transaction)
+
+
+def clean_journal_entry_rows(entries: list) -> list[dict]:
+    """
+    Keep only the Journal Entry Account fields a client may set.
+    """
+    if isinstance(entries, str):
+        entries = frappe.parse_json(entries)
+
+    allowed = set(JOURNAL_ENTRY_ROW_FIELDS) | allowed_dimension_fields()
+    return [{key: value for key, value in entry.items() if key in allowed} for entry in entries]
+
+
+def validate_bank_entry_amount(entries: list[dict], gl_account: str, bank_transaction):
+    """
+    The net amount posted to the bank's GL account must go in the transaction's
+    direction and must not be larger than its unallocated amount.
+    """
+    net_debit = sum(
+        flt(entry.get("debit")) - flt(entry.get("credit"))
+        for entry in entries
+        if entry.get("account") == gl_account
+    )
+    bank_amount = -net_debit if flt(bank_transaction.withdrawal) > 0 else net_debit
+
+    if bank_amount <= 0:
+        frappe.throw(_("The entry must post the transaction amount to the bank account {0}.").format(gl_account))
+
+    check_amount_within_transaction(bank_amount, bank_transaction)
+
+
+def check_amount_within_transaction(amount: float, bank_transaction):
+    """
+    Throw if amount is larger than the transaction's unallocated amount.
+    """
+    unallocated = flt(bank_transaction.unallocated_amount, 2)
+    if flt(amount, 2) > unallocated:
+        frappe.throw(
+            _("The amount {0} is more than the unallocated amount {1} of the bank transaction.").format(
+                flt(amount, 2), unallocated
+            )
+        )

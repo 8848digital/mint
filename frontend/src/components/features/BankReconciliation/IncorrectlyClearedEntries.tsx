@@ -1,4 +1,5 @@
 import { useAtomValue } from "jotai"
+import { translateNodes } from "@/lib/translateNodes"
 import { MissingFiltersBanner } from "./MissingFiltersBanner"
 import { bankRecDateAtom, selectedBankAccountAtom } from "./bankRecAtoms"
 import { useCurrentCompany } from "@/hooks/useCurrentCompany"
@@ -93,14 +94,14 @@ const IncorrectlyClearedEntriesView = () => {
 
         <div>
             <Paragraph className="text-sm">
-                <span dangerouslySetInnerHTML={{
-                    __html: _("This report shows all entries in the system where the <strong>clearance date is before the posting date</strong> which is incorrect.")
-                }} />
+                <span>
+                    {translateNodes("This report shows all entries in the system where the {0} which is incorrect.", [<strong>{_("clearance date is before the posting date")}</strong>])}
+                </span>
                 <br />
                 {data && data.message.result.length > 0 && <span>
-                    <span dangerouslySetInnerHTML={{
-                        __html: _("Entries below have a posting date after {0} but the clearance date is before {1}.", [`<strong>${formattedToDate}</strong>`, `<strong>${formattedToDate}</strong>`])
-                    }} />
+                    <span>
+                        {translateNodes("Entries below have a posting date after {0} but the clearance date is before {1}.", [<strong>{formattedToDate}</strong>, <strong>{formattedToDate}</strong>])}
+                    </span>
                     <br />
                     {_("You can reset the clearing dates of these entries here.")}
                 </span>}

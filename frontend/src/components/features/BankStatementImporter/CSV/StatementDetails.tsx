@@ -72,6 +72,8 @@ const StatementDetails = ({ data, bank, onBack }: Props) => {
         call({
             file_url: data.file_path,
             bank_account: bank?.name,
+            // The conflicts are shown above the button, so clicking Import confirms them
+            allow_overlap: data.conflicting_transactions.length > 0,
         }).then((response) => {
             if (response.message.start_date && response.message.end_date) {
                 setDates({

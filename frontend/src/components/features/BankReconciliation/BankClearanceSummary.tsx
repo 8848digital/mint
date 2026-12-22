@@ -1,4 +1,5 @@
 import { useAtomValue } from "jotai"
+import { translateNodes } from "@/lib/translateNodes"
 import { MissingFiltersBanner } from "./MissingFiltersBanner"
 import { bankRecDateAtom, SelectedBank, selectedBankAccountAtom } from "./bankRecAtoms"
 import { useCurrentCompany } from "@/hooks/useCurrentCompany"
@@ -87,9 +88,9 @@ const BankClearanceSummaryView = () => {
 
         <div>
             <Paragraph className="text-sm">
-                <span dangerouslySetInnerHTML={{
-                    __html: _("Below is a list of all accounting entries posted against the bank account {0} between {1} and {2}.", [`<strong>${bankAccount?.account}</strong>`, `<strong>${formattedFromDate}</strong>`, `<strong>${formattedToDate}</strong>`])
-                }} />
+                <span>
+                    {translateNodes("Below is a list of all accounting entries posted against the bank account {0} between {1} and {2}.", [<strong>{bankAccount?.account}</strong>, <strong>{formattedFromDate}</strong>, <strong>{formattedToDate}</strong>])}
+                </span>
             </Paragraph>
         </div>
 

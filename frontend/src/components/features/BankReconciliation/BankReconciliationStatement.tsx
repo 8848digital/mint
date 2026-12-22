@@ -1,4 +1,5 @@
 import { useAtomValue } from "jotai"
+import { translateNodes } from "@/lib/translateNodes"
 import { MissingFiltersBanner } from "./MissingFiltersBanner"
 import { bankRecDateAtom, selectedBankAccountAtom } from "./bankRecAtoms"
 import { useCurrentCompany } from "@/hooks/useCurrentCompany"
@@ -82,9 +83,9 @@ const BankReconciliationStatementView = () => {
 
         <div>
             <Paragraph className="text-sm">
-                <span dangerouslySetInnerHTML={{
-                    __html: _("Below is a list of all entries posted against the bank account {0} which have not been cleared till {1}.", [`<strong>${bankAccount?.account}</strong>`, `<strong>${formatDate(dates.toDate)}</strong>`])
-                }} />
+                <span>
+                    {translateNodes("Below is a list of all entries posted against the bank account {0} which have not been cleared till {1}.", [<strong>{bankAccount?.account}</strong>, <strong>{formatDate(dates.toDate)}</strong>])}
+                </span>
             </Paragraph>
         </div>
 

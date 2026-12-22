@@ -9,7 +9,9 @@ readme = "README.md"
 dynamic = ["version"]
 dependencies = [
     # "frappe~=15.0.0" # Installed and managed by bench.
-    "google-cloud-documentai"
+    "google-cloud-documentai~=3.15",
+    # Regex engine with a match timeout, used for user-defined rule patterns
+    "regex>=2024.4.16",
 ]
 
 [build-system]

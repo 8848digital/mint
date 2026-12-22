@@ -1,6 +1,8 @@
 import frappe
 
-@frappe.whitelist()
+from mint.security import check_bank_account_access
+
+@frappe.whitelist(methods=["GET"])
 def get_bank_transactions(bank_account, from_date=None, to_date=None, all_transactions=False):
     # returns bank transactions for a bank account
     filters = []
@@ -44,12 +46,14 @@ def get_older_unreconciled_transactions(bank_account: str, from_date: str):
     """
         Get the older unreconciled transactions for a bank account
     """
-    count = frappe.db.count("Bank Transaction", filters={
+    check_bank_account_access(bank_account)
+
+    count = len(frappe.get_list("Bank Transaction", filters={
         "bank_account": bank_account,
         "date": ["<", from_date],
         "docstatus": 1,
         "unallocated_amount": [">", 0.0],
-    })
+    }, pluck="name"))
 
     if count > 0:
 
